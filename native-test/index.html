@@ -2,7 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Webblox — Native browser test</title>
 <style>:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#11151b;color:#f2f4f8}body{margin:0;padding:24px}main{max-width:650px;margin:24px auto;background:#1b2129;border:1px solid #343b45;border-radius:20px;padding:24px}h1{margin-top:8px}p{color:#c3ccd6;line-height:1.5}.label{font-size:.8rem;letter-spacing:.1em;color:#9ab8e7}dl{margin:24px 0}dl div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #343b45}dd{margin:0;font-weight:700;text-align:right}.ok{color:#9be3b4}.bad{color:#ffb3b3}a{color:#b3d2ff}button{font:inherit;padding:10px 18px;border:0;border-radius:8px;cursor:pointer}</style></head>
-<body><main><div class="label">NATIVE FRONTEND · EXPERIMENT</div><h1>Browser compatibility</h1><p>This page runs directly on GitHub Pages. It checks local browser APIs without contacting a game server, collecting credentials, embedding a site, or redirecting.</p><dl id="results" aria-live="polite"></dl><p id="summary" role="status">Checking…</p><button id="retry">Run tests again</button><p><a href="../">Back to project</a></p></main>
+<body><main><div class="label">NATIVE FRONTEND · EXPERIMENT V2</div><h1>Browser compatibility</h1><p>This page runs directly on GitHub Pages. It checks local browser APIs and a shared-memory worker. A scoped service worker adds isolation headers only to this test document. The page may reload once; it never contacts a game server, collects credentials, embeds a site, or redirects.</p><dl id="results" aria-live="polite"></dl><p id="summary" role="status">Checking…</p><button id="retry">Run tests again</button><p><a href="../">Back to project</a></p></main>
 <script>
 async function run(){
  const results=document.querySelector('#results');results.replaceChildren();
@@ -13,9 +13,33 @@ async function run(){
  const iso=await check('Cross-origin isolation',()=>crossOriginIsolated);
  const sab=await check('SharedArrayBuffer',()=>typeof SharedArrayBuffer==='function');
  const shared=await check('Shared WASM memory',()=>{if(!crossOriginIsolated)return false;const m=new WebAssembly.Memory({initial:1,maximum:1,shared:true});return m.buffer instanceof SharedArrayBuffer});
+ await check('Shared memory worker round trip',async()=>{
+  if(!crossOriginIsolated||typeof SharedArrayBuffer!=='function')return false;
+  const b=new SharedArrayBuffer(4),v=new Int32Array(b);
+  const url=URL.createObjectURL(new Blob(["onmessage=e=>{const a=new Int32Array(e.data);Atomics.store(a,0,42);postMessage('done')}"],{type:'text/javascript'}));
+  let worker;
+  try{return await new Promise(resolve=>{worker=new Worker(url);const timer=setTimeout(()=>resolve(false),3000);worker.onmessage=()=>{clearTimeout(timer);resolve(Atomics.load(v,0)===42)};worker.onerror=()=>{clearTimeout(timer);resolve(false)};worker.postMessage(b)})}finally{worker?.terminate();URL.revokeObjectURL(url)}
+ });
  await check('Service worker API',()=> 'serviceWorker' in navigator);
  await check('WebTransport API',()=>typeof WebTransport==='function');
  document.querySelector('#summary').textContent=iso&&sab&&shared?'The shared-memory prerequisites passed. Engine, networking and authentication are not tested.':'The shared-memory prerequisites did not all pass. The existing engine cannot initialize as-is on this page.';
 }
-document.querySelector('#retry').addEventListener('click',run);run();
+document.querySelector('#retry').addEventListener('click',()=>location.reload());
+async function init(){
+ if(!crossOriginIsolated && 'serviceWorker' in navigator){
+  try{
+   const key='native-test-isolation-reload-v1';
+   navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(!sessionStorage.getItem(key)){sessionStorage.setItem(key,'1');location.reload();}
+   });
+   await navigator.serviceWorker.register('./isolation-sw.js',{scope:'./'});
+   await navigator.serviceWorker.ready;
+   if(navigator.serviceWorker.controller&&!sessionStorage.getItem(key)){
+    sessionStorage.setItem(key,'1');location.reload();return;
+   }
+  }catch(e){console.warn('Isolation setup failed',e);}
+ }
+ await run();
+}
+init();
 </script></body></html>
